@@ -79,7 +79,7 @@ def test_normalization_and_repeatability(client):
 @pytest.mark.parametrize('score,label', [(.239999, 0), (.24, 1), (.240001, 1)])
 def test_threshold_boundary(score, label):
     predictor = Predictor(ROOT / 'models')
-    with patch.object(predictor.model, 'predict_proba', return_value=np.array([[1-score, score]])):
+    with patch.object(predictor.classifier, 'predict_proba', return_value=np.array([[1-score, score]])):
         assert predictor.predict('refund', 'en')['label'] == label
 
 

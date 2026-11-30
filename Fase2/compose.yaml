@@ -4,6 +4,9 @@ services:
     image: ai-supportassist:fase2
     ports:
       - "127.0.0.1:${HOST_PORT:-8000}:8000"
+    environment:
+      APP_REVISION: ${APP_REVISION:-local}
+      SUPPORTASSIST_TELEMETRY: stdout
     read_only: true
     tmpfs:
       - /tmp

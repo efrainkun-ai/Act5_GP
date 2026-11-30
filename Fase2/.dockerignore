@@ -9,3 +9,7 @@ tests
 scripts
 docs
 requirements-dev.txt
+observabilidad
+requirements-ops.txt
+evidencia
+fase3-evidence

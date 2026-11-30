@@ -1,0 +1,3 @@
+-r requirements-dev.txt
+mlflow==3.5.0
+sqlalchemy==2.0.43

@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 import os
 from pathlib import Path
 from time import perf_counter
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
 from .inference import InferenceError, Predictor
+from .telemetry import emit, observe
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -37,7 +38,13 @@ class Prediction(BaseModel):
 def create_app(model_dir: Path | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application):
-        application.state.predictor = Predictor(model_dir or Path(os.environ.get('MODEL_DIR', ROOT / 'models')))
+        try:
+            application.state.predictor = Predictor(model_dir or Path(os.environ.get('MODEL_DIR', ROOT / 'models')))
+        except (OSError, ValueError, RuntimeError) as exc:
+            emit(event='startup_failed', error_type=type(exc).__name__)
+            raise
+        emit(event='startup_ready', model_version=application.state.predictor.metadata['model_version'])
+        application.state.revision = os.environ.get('RENDER_GIT_COMMIT') or os.environ.get('APP_REVISION', 'local')
         yield
 
     application = FastAPI(
@@ -76,7 +83,13 @@ def create_app(model_dir: Path | None = None) -> FastAPI:
     def ready(request: Request):
         if not hasattr(request.app.state, 'predictor'):
             raise HTTPException(503, 'Modelo no disponible')
-        return {'status': 'ready', 'model_version': request.app.state.predictor.metadata['model_version']}
+        metadata = request.app.state.predictor.metadata
+        return {
+            'status': 'ready',
+            'revision': request.app.state.revision,
+            'model_version': metadata['model_version'],
+            'model_sha256': metadata['model_sha256'],
+        }
 
     @application.get('/api/v1/model', tags=['Modelo'])
     def model_info(request: Request):
@@ -88,15 +101,23 @@ def create_app(model_dir: Path | None = None) -> FastAPI:
         start = perf_counter()
         try:
             result = request.app.state.predictor.predict(ticket.text, ticket.language)
+            request.state.input_outcome = 'reconocida'
         except InferenceError as exc:
+            request.state.input_outcome = exc.outcome
             raise HTTPException(422, str(exc)) from exc
-        return {**result, 'request_id': str(uuid4()), 'latency_ms': round((perf_counter()-start)*1000, 3)}
+        finally:
+            duration_ms = round((perf_counter() - start) * 1000, 3)
+            emit(event='span', trace_id=request.state.trace_id, span_id=uuid4().hex[:16],
+                 parent_id=request.state.span_id, route='inference', duration_ms=duration_ms,
+                 outcome=request.state.input_outcome)
+        return {**result, 'request_id': str(UUID(hex=request.state.trace_id)), 'latency_ms': duration_ms}
 
     @application.get('/', include_in_schema=False)
     def index():
         return FileResponse(ROOT / 'app/static/index.html')
 
     application.mount('/static', StaticFiles(directory=ROOT / 'app/static'), name='static')
+    application.middleware('http')(observe)
     return application
 
 

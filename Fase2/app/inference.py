@@ -8,7 +8,9 @@ from .preprocessing import clean_text
 
 
 class InferenceError(ValueError):
-    pass
+    def __init__(self, message: str, outcome: str):
+        super().__init__(message)
+        self.outcome = outcome
 
 
 class Predictor:
@@ -23,19 +25,21 @@ class Predictor:
         self.threshold = float(self.metadata['threshold'])
         if not 0 < self.threshold < 1:
             raise RuntimeError('Umbral fuera de rango')
+        self.vectorizer = self.model.named_steps['tfidf']
+        self.classifier = self.model.named_steps['clf']
         self.positive_index = list(self.model.classes_).index(1)
 
     def predict(self, text: str, language: str) -> dict:
         # Idioma declarado por quien envía; no pretende ser detección automática.
         if language != 'en':
-            raise InferenceError('El modelo está validado sólo con inglés sintético. Requiere revisión humana.')
+            raise InferenceError('El modelo está validado sólo con inglés sintético. Requiere revisión humana.', 'idioma_no_admitido')
         cleaned = clean_text(text)
         if not cleaned:
-            raise InferenceError('El texto está vacío después de normalizarlo.')
-        features = self.model.named_steps['tfidf'].transform([cleaned])
+            raise InferenceError('El texto está vacío después de normalizarlo.', 'vacio_normalizado')
+        features = self.vectorizer.transform([cleaned])
         if features.nnz == 0:
-            raise InferenceError('No hay vocabulario reconocido. Requiere revisión humana.')
-        score = float(self.model.predict_proba([cleaned])[0, self.positive_index])
+            raise InferenceError('No hay vocabulario reconocido. Requiere revisión humana.', 'sin_vocabulario')
+        score = float(self.classifier.predict_proba(features)[0, self.positive_index])
         positive = score >= self.threshold
         return {
             'label': int(positive),

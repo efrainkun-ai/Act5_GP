@@ -7,3 +7,5 @@ evidence/local-*.json
 evidence/*.png
 evidence/junit*.xml
 evidence/*log.txt
+fase3-evidence/
+evidencia/
